@@ -7,7 +7,8 @@ services:
       POSTGRES_USER: payment_user
       POSTGRES_PASSWORD: local_dev_password
     ports:
-      - "5432:5432"
+      # Host port 5433: a PostgreSQL installed on Windows already uses 5432.
+      - "5433:5432"
     volumes:
       - payment_data:/var/lib/postgresql/data
     healthcheck:
