@@ -3,8 +3,11 @@ package com.ishita.payment.gateway.btcpay;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.ishita.payment.config.BtcPayProperties;
 import com.ishita.payment.gateway.CreateInvoiceCommand;
+import com.ishita.payment.gateway.GatewayAdditionalStatus;
 import com.ishita.payment.gateway.GatewayInvoice;
 import com.ishita.payment.gateway.GatewayInvoiceStatus;
+import com.ishita.payment.gateway.GatewayPayment;
+import com.ishita.payment.gateway.GatewayPaymentStatus;
 import com.ishita.payment.gateway.PaymentGatewayException;
 import com.ishita.payment.gateway.PaymentGatewayNotConfiguredException;
 import com.ishita.payment.gateway.PaymentGatewayTimeoutException;
@@ -21,6 +24,7 @@ import java.math.BigDecimal;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -206,5 +210,91 @@ class BtcPayGatewayTest {
     void apiKeyNeverAppearsInToString() {
         assertFalse(properties(btcpay.baseUrl()).toString().contains(API_KEY));
         assertTrue(properties(btcpay.baseUrl()).toString().contains("****"));
+    }
+
+    // ---- Late payments and payment details -------------------------------------------------------
+
+    private static String invoiceJsonWithAdditionalStatus(String status, String additionalStatus) {
+        return """
+                {"id": "INV-1", "storeId": "%s", "checkoutLink": "https://btcpay.test/i/INV-1",
+                 "status": "%s", "additionalStatus": "%s", "expirationTime": %d}
+                """.formatted(STORE_ID, status, additionalStatus, EXPIRES_EPOCH_SECONDS);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"None, NONE", "PaidLate, PAID_LATE", "PaidPartial, PAID_PARTIAL", "PaidOver, PAID_OVER",
+            "Marked, MARKED", "Invalid, INVALID"})
+    void getInvoiceMapsEveryAdditionalStatus(String btcPayValue, GatewayAdditionalStatus expected) {
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1"))
+                .willReturn(okJson(invoiceJsonWithAdditionalStatus("Expired", btcPayValue))));
+
+        assertEquals(expected, gateway.getInvoice("INV-1").additionalStatus());
+    }
+
+    @Test
+    void latePaymentStaysExpiredWithPaidLate() {
+        // How BTCPay really reports money that arrived after expiry: NOT "Settled".
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1"))
+                .willReturn(okJson(invoiceJsonWithAdditionalStatus("Expired", "PaidLate"))));
+
+        GatewayInvoice invoice = gateway.getInvoice("INV-1");
+        assertEquals(GatewayInvoiceStatus.EXPIRED, invoice.status());
+        assertEquals(GatewayAdditionalStatus.PAID_LATE, invoice.additionalStatus());
+    }
+
+    @Test
+    void unknownAdditionalStatusIsRejected() {
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1"))
+                .willReturn(okJson(invoiceJsonWithAdditionalStatus("Expired", "PaidSomehow"))));
+
+        assertThrows(PaymentGatewayException.class, () -> gateway.getInvoice("INV-1"));
+    }
+
+    @Test
+    void getPaymentsReadsEveryPaymentOfEveryMethod() {
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1/payment-methods")).willReturn(okJson("""
+                [
+                  {"paymentMethodId": "BTC-CHAIN", "amount": "0.0005", "someFieldWeIgnore": 1,
+                   "payments": [
+                     {"id": "tx1-0", "receivedDate": 1765000100, "value": "0.0003", "status": "Settled"},
+                     {"id": "tx2-0", "receivedDate": 1765000200, "value": "0.0002", "status": "Processing"}
+                   ]},
+                  {"paymentMethodId": "BTC-LN", "payments": []}
+                ]
+                """)));
+
+        List<GatewayPayment> payments = gateway.getPayments("INV-1");
+
+        assertEquals(2, payments.size());
+        assertEquals(new GatewayPayment("tx1-0", Instant.ofEpochSecond(1765000100), GatewayPaymentStatus.SETTLED),
+                payments.get(0));
+        assertEquals(GatewayPaymentStatus.PROCESSING, payments.get(1).status());
+    }
+
+    @Test
+    void paymentWithoutReceivedDateIsRejected() {
+        // Without the time we can't judge the late-payment window: refuse rather than guess.
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1/payment-methods")).willReturn(okJson("""
+                [{"paymentMethodId": "BTC-CHAIN", "payments": [{"id": "tx1-0", "status": "Settled"}]}]
+                """)));
+
+        assertThrows(PaymentGatewayException.class, () -> gateway.getPayments("INV-1"));
+    }
+
+    @Test
+    void unknownPaymentStatusIsRejected() {
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1/payment-methods")).willReturn(okJson("""
+                [{"paymentMethodId": "BTC-CHAIN",
+                  "payments": [{"id": "tx1-0", "receivedDate": 1765000100, "status": "Maybe"}]}]
+                """)));
+
+        assertThrows(PaymentGatewayException.class, () -> gateway.getPayments("INV-1"));
+    }
+
+    @Test
+    void getPaymentsFailureBecomesGatewayError() {
+        btcpay.stubFor(get(urlEqualTo("/api/v1/invoices/INV-1/payment-methods")).willReturn(aResponse().withStatus(500)));
+
+        assertThrows(PaymentGatewayException.class, () -> gateway.getPayments("INV-1"));
     }
 }

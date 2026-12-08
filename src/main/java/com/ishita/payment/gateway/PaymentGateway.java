@@ -1,5 +1,7 @@
 package com.ishita.payment.gateway;
 
+import java.util.List;
+
 /**
  * The contract every crypto payment provider must fulfil.
  *
@@ -28,4 +30,12 @@ public interface PaymentGateway {
      * @throws PaymentGatewayException if the provider is unreachable, too slow, or refuses
      */
     GatewayInvoice getInvoice(String invoiceId);
+
+    /**
+     * Fetch the payments the customer sent towards an invoice, with when each was received and
+     * whether it is confirmed. Used to judge late payments against our late-payment window.
+     *
+     * @throws PaymentGatewayException if the provider is unreachable, too slow, or refuses
+     */
+    List<GatewayPayment> getPayments(String invoiceId);
 }

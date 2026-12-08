@@ -66,7 +66,7 @@ class PaymentServiceTest {
     @BeforeEach
     void setUp() {
         paymentService = new PaymentService(orderRepository, invoiceRepository, gateway,
-                new PaymentProperties(Set.of("USD"), MARGIN), Clock.fixed(NOW, ZoneOffset.UTC));
+                new PaymentProperties(Set.of("USD"), MARGIN, null), Clock.fixed(NOW, ZoneOffset.UTC));
 
         order = new Order("Pro plan", new BigDecimal("49.99"), "USD");
         orderId = UUID.randomUUID();

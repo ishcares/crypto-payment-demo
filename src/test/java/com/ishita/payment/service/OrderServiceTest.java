@@ -40,7 +40,7 @@ class OrderServiceTest {
     // and writing the constructor call out makes the test's setup obvious.
     @BeforeEach
     void setUp() {
-        orderService = new OrderService(orderRepository, new PaymentProperties(Set.of("USD", "INR", "JPY"), null));
+        orderService = new OrderService(orderRepository, new PaymentProperties(Set.of("USD", "INR", "JPY"), null, null));
     }
 
     private void repositoryReturnsWhatItSaves() {

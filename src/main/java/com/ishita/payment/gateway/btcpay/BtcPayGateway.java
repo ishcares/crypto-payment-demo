@@ -2,14 +2,18 @@ package com.ishita.payment.gateway.btcpay;
 
 import com.ishita.payment.config.BtcPayProperties;
 import com.ishita.payment.gateway.CreateInvoiceCommand;
+import com.ishita.payment.gateway.GatewayAdditionalStatus;
 import com.ishita.payment.gateway.GatewayInvoice;
 import com.ishita.payment.gateway.GatewayInvoiceStatus;
+import com.ishita.payment.gateway.GatewayPayment;
+import com.ishita.payment.gateway.GatewayPaymentStatus;
 import com.ishita.payment.gateway.PaymentGateway;
 import com.ishita.payment.gateway.PaymentGatewayException;
 import com.ishita.payment.gateway.PaymentGatewayNotConfiguredException;
 import com.ishita.payment.gateway.PaymentGatewayTimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -24,6 +28,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -113,6 +119,36 @@ public class BtcPayGateway implements PaymentGateway {
         return toGatewayInvoice(response);
     }
 
+    @Override
+    public List<GatewayPayment> getPayments(String invoiceId) {
+        RestClient client = requireConfigured();
+        List<BtcPayPaymentMethodResponse> methods = call("get invoice payments", () -> client.get()
+                .uri("/api/v1/invoices/{invoiceId}/payment-methods", invoiceId)
+                .retrieve()
+                .body(new ParameterizedTypeReference<List<BtcPayPaymentMethodResponse>>() {
+                }));
+        if (methods == null) {
+            throw new PaymentGatewayException("BTCPay returned no payment methods for invoice " + invoiceId);
+        }
+
+        List<GatewayPayment> payments = new ArrayList<>();
+        for (BtcPayPaymentMethodResponse method : methods) {
+            if (method.payments() == null) {
+                continue;
+            }
+            for (BtcPayPaymentMethodResponse.Payment payment : method.payments()) {
+                if (payment == null || isBlank(payment.id()) || payment.receivedDate() == null
+                        || isBlank(payment.status())) {
+                    throw new PaymentGatewayException("BTCPay returned an incomplete payment for invoice " + invoiceId);
+                }
+                payments.add(new GatewayPayment(payment.id(),
+                        Instant.ofEpochSecond(payment.receivedDate()), // seconds, not milliseconds
+                        mapPaymentStatus(payment.status())));
+            }
+        }
+        return payments;
+    }
+
     private RestClient requireConfigured() {
         if (restClient == null) {
             throw new PaymentGatewayNotConfiguredException("BTCPay is not configured");
@@ -121,7 +157,7 @@ public class BtcPayGateway implements PaymentGateway {
     }
 
     /** Runs one HTTP call and converts every failure into our own exception types. */
-    private BtcPayInvoiceResponse call(String action, Supplier<BtcPayInvoiceResponse> httpCall) {
+    private <T> T call(String action, Supplier<T> httpCall) {
         try {
             return httpCall.get();
         } catch (RestClientResponseException e) {
@@ -139,7 +175,7 @@ public class BtcPayGateway implements PaymentGateway {
             log.warn("BTCPay {} failed: BTCPay unreachable ({})", action, e.getMessage());
             throw new PaymentGatewayException("BTCPay unreachable during " + action, e);
         } catch (RestClientException e) {
-            // Answered 2xx, but the body couldn't be read as an invoice.
+            // Answered 2xx, but the body couldn't be read.
             log.warn("BTCPay {} returned an unreadable response", action);
             throw new PaymentGatewayException("BTCPay " + action + " returned an unreadable response", e);
         }
@@ -176,7 +212,8 @@ public class BtcPayGateway implements PaymentGateway {
                 response.id(),
                 response.checkoutLink(),
                 mapStatus(response.status()),
-                Instant.ofEpochSecond(response.expirationTime())); // seconds, not milliseconds
+                Instant.ofEpochSecond(response.expirationTime()), // seconds, not milliseconds
+                mapAdditionalStatus(response.additionalStatus()));
     }
 
     private static GatewayInvoiceStatus mapStatus(String btcPayStatus) {
@@ -188,6 +225,34 @@ public class BtcPayGateway implements PaymentGateway {
             case "Invalid" -> GatewayInvoiceStatus.INVALID;
             // Never guess on money: an unknown status is an error, not "probably paid".
             default -> throw new PaymentGatewayException("Unknown BTCPay invoice status: " + btcPayStatus);
+        };
+    }
+
+    /**
+     * BTCPay's extra detail, e.g. "PaidLate": the invoice expired, then the full amount arrived.
+     * Missing means nothing special. An unknown value is an error: we never guess on money.
+     */
+    private static GatewayAdditionalStatus mapAdditionalStatus(String additionalStatus) {
+        if (isBlank(additionalStatus)) {
+            return GatewayAdditionalStatus.NONE;
+        }
+        return switch (additionalStatus) {
+            case "None" -> GatewayAdditionalStatus.NONE;
+            case "PaidLate" -> GatewayAdditionalStatus.PAID_LATE;
+            case "PaidPartial" -> GatewayAdditionalStatus.PAID_PARTIAL;
+            case "PaidOver" -> GatewayAdditionalStatus.PAID_OVER;
+            case "Marked" -> GatewayAdditionalStatus.MARKED;
+            case "Invalid" -> GatewayAdditionalStatus.INVALID;
+            default -> throw new PaymentGatewayException("Unknown BTCPay additional status: " + additionalStatus);
+        };
+    }
+
+    private static GatewayPaymentStatus mapPaymentStatus(String paymentStatus) {
+        return switch (paymentStatus) {
+            case "Processing" -> GatewayPaymentStatus.PROCESSING;
+            case "Settled" -> GatewayPaymentStatus.SETTLED;
+            case "Invalid" -> GatewayPaymentStatus.INVALID;
+            default -> throw new PaymentGatewayException("Unknown BTCPay payment status: " + paymentStatus);
         };
     }
 

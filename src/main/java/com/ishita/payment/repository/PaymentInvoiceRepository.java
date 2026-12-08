@@ -2,6 +2,8 @@ package com.ishita.payment.repository;
 
 import com.ishita.payment.entity.PaymentInvoice;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -23,4 +25,12 @@ public interface PaymentInvoiceRepository extends JpaRepository<PaymentInvoice, 
 
     /** Only the newest invoice of an order (PaymentService decides whether it can be reused). */
     Optional<PaymentInvoice> findFirstByOrder_IdOrderByCreatedAtDesc(UUID orderId);
+
+    /**
+     * Only the order id of an invoice, without loading the invoice itself. The webhook uses it to
+     * lock the order FIRST and only then read the invoice, so it always sees fresh data.
+     */
+    @Query("select i.order.id from PaymentInvoice i where i.provider = :provider and i.providerInvoiceId = :invoiceId")
+    Optional<UUID> findOrderIdByProviderInvoice(@Param("provider") String provider,
+                                                @Param("invoiceId") String providerInvoiceId);
 }

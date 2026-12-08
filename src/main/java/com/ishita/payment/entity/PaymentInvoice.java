@@ -69,6 +69,14 @@ public class PaymentInvoice {
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
+    /**
+     * True once this invoice's money has been dealt with: it paid the order, or it was recorded
+     * as a refund. Several different events can arrive about one invoice; this stops the same
+     * money from being counted twice.
+     */
+    @Column(name = "payment_handled", nullable = false)
+    private boolean paymentHandled;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -111,7 +119,22 @@ public class PaymentInvoice {
         updatedAt = Instant.now();
     }
 
-    // Status updates come from verified payment webhooks.
+    // ---- Changes, only from verified payment webhooks -----------------------------------------
+
+    /** Copy the provider's current status (asked from the provider, never taken from a webhook). */
+    public void recordProviderStatus(GatewayInvoiceStatus providerStatus) {
+        this.status = Objects.requireNonNull(providerStatus, "providerStatus");
+    }
+
+    /** This invoice's money has now been dealt with (delivered or recorded for refund). */
+    public void markPaymentHandled() {
+        this.paymentHandled = true;
+    }
+
+    public boolean isPaymentHandled() {
+        return paymentHandled;
+    }
+
 
     public UUID getId() {
         return id;
