@@ -1,0 +1,104 @@
+# A real BTCPay Server on regtest, for local end-to-end testing only.
+#
+# Regtest is a private Bitcoin network: we create blocks and coins on demand, so payments are
+# free and confirm instantly. Nothing here touches real money.
+#
+#   Start:  docker compose -f docker-compose.btcpay.yml up -d
+#   Setup:  .\scripts\btcpay-setup.ps1      (admin user, store, wallet, API key, webhook)
+#   Stop:   docker compose -f docker-compose.btcpay.yml down       (add -v to wipe everything)
+#
+# Settings follow BTCPay Server's own test setup (BTCPayServer.Tests/docker-compose.yml).
+# The passwords below are for this throwaway local network only.
+
+# Own project name, so these containers don't mix with the app's database in docker-compose.yml.
+name: btcpay-regtest
+
+services:
+  bitcoind:
+    image: btcpayserver/bitcoin:32.1
+    container_name: btcpay-bitcoind
+    restart: unless-stopped
+    environment:
+      BITCOIN_NETWORK: regtest
+      BITCOIN_WALLETDIR: "/data/wallets"
+      BITCOIN_EXTRA_ARGS: |-
+        rpcuser=regtest_rpc
+        rpcpassword=regtest_rpc_password
+        rpcport=43782
+        rpcbind=0.0.0.0:43782
+        rpcallowip=0.0.0.0/0
+        port=39388
+        whitelist=0.0.0.0/0
+        zmqpubrawblock=tcp://0.0.0.0:28332
+        zmqpubrawtx=tcp://0.0.0.0:28333
+        fallbackfee=0.0002
+    expose:
+      - "43782"
+      - "39388"
+    volumes:
+      - bitcoin_data:/data
+
+  nbxplorer:
+    # BTCPay's blockchain watcher: tells BTCPay when an invoice address receives coins.
+    image: nicolasdorier/nbxplorer:2.6.25
+    container_name: btcpay-nbxplorer
+    restart: unless-stopped
+    environment:
+      NBXPLORER_NETWORK: regtest
+      NBXPLORER_CHAINS: "btc"
+      NBXPLORER_BTCRPCURL: http://bitcoind:43782/
+      NBXPLORER_BTCNODEENDPOINT: bitcoind:39388
+      NBXPLORER_BTCRPCUSER: regtest_rpc
+      NBXPLORER_BTCRPCPASSWORD: regtest_rpc_password
+      NBXPLORER_BIND: 0.0.0.0:32838
+      NBXPLORER_POSTGRES: User ID=postgres;Password=regtest_db_password;Host=btcpay-postgres;Port=5432;Database=nbxplorer
+      NBXPLORER_NOAUTH: 1
+    expose:
+      - "32838"
+    depends_on:
+      - bitcoind
+      - btcpay-postgres
+
+  btcpay-postgres:
+    # BTCPay's own database. Separate from the app's database on purpose: in real life
+    # BTCPay is someone else's server, and we only talk to it through its API.
+    image: postgres:17
+    container_name: btcpay-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: regtest_db_password
+    expose:
+      - "5432"
+    volumes:
+      - btcpay_db:/var/lib/postgresql/data
+
+  btcpayserver:
+    image: btcpayserver/btcpayserver:2.4.7
+    container_name: btcpay-server
+    restart: unless-stopped
+    environment:
+      BTCPAY_NETWORK: regtest
+      BTCPAY_CHAINS: "btc"
+      BTCPAY_BIND: 0.0.0.0:49392
+      BTCPAY_POSTGRES: User ID=postgres;Password=regtest_db_password;Host=btcpay-postgres;Port=5432;Database=btcpayserver
+      BTCPAY_BTCEXPLORERURL: http://nbxplorer:32838/
+      # BTCPay refuses to send webhooks to private network addresses (SSRF protection), and the
+      # app on this computer is one. Allow exactly that one address; the protection stays on
+      # for everything else.
+      BTCPAY_SSRFEXCEPTIONS: "host.docker.internal:8090"
+    ports:
+      # Only reachable from this computer. 14142 is free here; 8080/8090 are taken.
+      - "127.0.0.1:14142:49392"
+    extra_hosts:
+      # Lets BTCPay send webhooks to the app running on this computer (port 8090).
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - btcpay_data:/datadir
+    depends_on:
+      - nbxplorer
+      - btcpay-postgres
+
+volumes:
+  bitcoin_data:
+  btcpay_db:
+  btcpay_data:

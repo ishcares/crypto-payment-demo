@@ -1,4 +1,6 @@
 HELP.md
+# Local settings and secrets written by scripts (e.g. scripts/btcpay-setup.ps1)
+*.local.ps1
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
