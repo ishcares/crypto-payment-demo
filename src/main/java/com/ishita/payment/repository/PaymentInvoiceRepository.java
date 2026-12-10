@@ -1,10 +1,12 @@
 package com.ishita.payment.repository;
 
 import com.ishita.payment.entity.PaymentInvoice;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +21,10 @@ public interface PaymentInvoiceRepository extends JpaRepository<PaymentInvoice, 
 
     /** A webhook names an invoice; find our row for it. */
     Optional<PaymentInvoice> findByProviderAndProviderInvoiceId(String provider, String providerInvoiceId);
+
+    /** Every invoice created after the given time, with its order loaded in the same query. */
+    @EntityGraph(attributePaths = "order")
+    List<PaymentInvoice> findByCreatedAtAfter(Instant since);
 
     /** All invoices of one order, newest first. */
     List<PaymentInvoice> findByOrder_IdOrderByCreatedAtDesc(UUID orderId);
