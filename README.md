@@ -10,6 +10,10 @@ It is tested end-to-end against a **real BTCPay Server on a private Bitcoin test
 **Stack:** Java 21+, Spring Boot 4, PostgreSQL 17 (Flyway migrations), BTCPay Server 2.4
 (Greenfield API), Docker, Testcontainers, WireMock, Ollama (optional local AI).
 
+![Demo: a customer orders, pays in Bitcoin on regtest, BTCPay sends a signed webhook, the order is marked paid once, and the reconciliation report explains what doesn't add up](assets/demo.svg)
+
+*A real run of `scripts/demo.ps1` against BTCPay Server on regtest (IDs, amounts and log lines are from that run).*
+
 ---
 
 ## What it does
